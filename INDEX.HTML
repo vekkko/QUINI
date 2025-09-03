@@ -1,0 +1,117 @@
+import requests
+from bs4 import BeautifulSoup
+import pandas as pd
+import random
+import time
+
+# ============================
+# SCRAPER
+# ============================
+def scrapear_quiniya(paginas=200, salida_csv="quini6_completo.csv"):
+    """
+    Scrapear sorteos del Quini 6 desde quiniya.com.ar
+    Incluye Tradicional, Segunda, Revancha y Siempre Sale
+    """
+    base_url = "https://quiniya.com.ar/sorteos?page="
+    sorteos = []
+
+    for i in range(1, paginas+1):
+        print(f"Descargando página {i}...")
+        url = base_url + str(i)
+        r = requests.get(url)
+        if r.status_code != 200:
+            print("❌ Error al acceder:", url)
+            continue
+
+        soup = BeautifulSoup(r.text, "html.parser")
+
+        for bloque in soup.find_all("div", class_="sorteo"):
+            try:
+                fecha = bloque.find("div", class_="fecha").text.strip()
+
+                def extraer(clase):
+                    div = bloque.find("div", class_=clase)
+                    return [int(x.text.strip()) for x in div.find_all("span")] if div else []
+
+                trad = extraer("tradicional")
+                seg = extraer("segunda")
+                rev = extraer("revancha")
+                sale = extraer("siempre-sale")
+
+                sorteos.append([
+                    fecha,
+                    *(trad + [None]*(6-len(trad))),
+                    *(seg + [None]*(6-len(seg))),
+                    *(rev + [None]*(6-len(rev))),
+                    *(sale + [None]*(6-len(sale)))
+                ])
+            except Exception as e:
+                print("⚠️ Error procesando sorteo:", e)
+                continue
+
+        time.sleep(1)
+
+    columnas = ["fecha"] + \
+        [f"trad_{i}" for i in range(1,7)] + \
+        [f"segunda_{i}" for i in range(1,7)] + \
+        [f"revancha_{i}" for i in range(1,7)] + \
+        [f"sale_{i}" for i in range(1,7)]
+
+    df = pd.DataFrame(sorteos, columns=columnas)
+    df.to_csv(salida_csv, index=False, encoding="utf-8")
+    print(f"✅ Guardado en {salida_csv} con {len(df)} sorteos.")
+    return salida_csv
+
+# ============================
+# PREDICTOR
+# ============================
+def cargar_historico(archivo_csv, modalidad="tradicional"):
+    df = pd.read_csv(archivo_csv)
+
+    prefijos = {
+        "tradicional": "trad_",
+        "segunda": "segunda_",
+        "revancha": "revancha_",
+        "sale": "sale_"
+    }
+
+    cols = [f"{prefijos[modalidad]}{i}" for i in range(1,7)]
+    historico = df[cols].dropna().astype(int).values.tolist()
+    return historico
+
+def predecir_quini6(historico, simulaciones=20000, top=10):
+    frecuencia = {n:0 for n in range(1, 46)}
+
+    for sorteo in historico:
+        for num in sorteo:
+            frecuencia[num] += 1
+
+    total = sum(frecuencia.values())
+    probabilidades = {n: frecuencia[n]/total for n in frecuencia}
+
+    predicciones = {}
+    numeros = list(probabilidades.keys())
+    pesos = list(probabilidades.values())
+
+    for _ in range(simulaciones):
+        seleccion = tuple(sorted(random.choices(numeros, weights=pesos, k=6)))
+        predicciones[seleccion] = predicciones.get(seleccion, 0) + 1
+
+    mejores = sorted(predicciones.items(), key=lambda x: x[1], reverse=True)
+    return mejores[:top]
+
+# ============================
+# EJECUCIÓN
+# ============================
+if __name__ == "__main__":
+    archivo = scrapear_quiniya(paginas=200)  # ajustá la cantidad de páginas
+
+    modalidades = ["tradicional", "segunda", "revancha", "sale"]
+
+    for mod in modalidades:
+        historico = cargar_historico(archivo, modalidad=mod)
+        resultados = predecir_quini6(historico, simulaciones=30000, top=10)
+
+        print(f"\n🔮 Top 10 combinaciones sugeridas para modalidad: {mod.upper()}")
+        for comb, veces in resultados:
+            print(comb, "→", veces, "veces en simulaciones")
